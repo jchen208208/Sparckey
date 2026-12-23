@@ -1,6 +1,6 @@
 # Keyboardless Keyboard: Master Spec
 
-**Status:** Draft v0.1 · **Last updated:** 2026-12-18 · **Team:** 3 people · **Primary dev OS:** Windows
+**Status:** Draft v0.2 · **Last updated:** 2026-12-22 · **Team:** 3 people · **Primary dev OS:** Windows
 
 This is the single reference for the project: what we are building, the parts, the firmware, the model, the laptop app, known limits, the order of work, and the budget. Update it when a decision changes, and log the change in [Decision log](#18-decision-log).
 
@@ -119,6 +119,8 @@ Prices are USD list prices from the linked pages as of December 2026 and will ch
 | 9 | Thin snug glove (cycling liner or similar) | 1 | ~$15 (estimate) | The base garment the sensors attach to | Any store |
 | 10 | Mounting and wiring supplies | 1 set | ~$15 (estimate) | Velcro or silicone finger rings, heat shrink, hookup wire, headers, JST-PH battery connector | Any store |
 
+**Bench board:** Phase 0 uses the ESP32-S3-WROOM-1 dev board we already have. It has the same ESP32-S3 chip as the XIAO, so code moves over with mostly pin changes, but it's too big to wear on the wrist. The XIAO is still the board for the compact glove.
+
 **Alternative IMUs if the LSM6DSOX is out of stock** (it was at the time of writing): [Adafruit LSM6DS3TR-C](https://www.adafruit.com/products/4503) ($9.95), a cheaper entry-level part with a selectable I2C address, or [Adafruit LSM6DSO32](https://www.adafruit.com/products/4692), which has the same pinout and firmware as the LSM6DSOX. Use the same IMU model on every finger.
 
 ### What each component does, in detail
@@ -135,9 +137,9 @@ Prices are USD list prices from the linked pages as of December 2026 and will ch
 - The **gyroscope plus gravity** gives the finger's angle, which tells us *which row* (how bent) and roughly *which column* (how spread).
 - The **back-of-hand IMU** is the reference. Finger angles are measured relative to it, so tilting the whole hand or typing on your lap doesn't confuse the system.
 
-Each IMU has a 9 KB FIFO buffer, so the ESP32 can read data in batches instead of every sample. It draws about 0.55 mA in high-performance mode. The breakout board is 25.6 × 17.8 × 4.6 mm and 1.7 g, which fits on the back of a finger segment. We'll mount it on the middle segment of each finger and the thumb's outer segment.
+Each IMU has a 3 KB FIFO buffer (up to 9 KB with compression), about 0.6 s of data at 416 Hz, so the ESP32 can read data in batches instead of every sample. It draws about 0.55 mA in high-performance mode. The breakout board is 25.6 × 17.8 × 4.6 mm and 1.7 g, which fits on the back of a finger segment. We'll mount it on the middle segment of each finger and the thumb's outer segment.
 
-**I2C multiplexers (TCA9548A).** All six IMUs are the same model, and the LSM6DSOX only offers two I2C addresses. The mux works like a switch: the ESP32 tells it which channel to connect, then talks to the sensor on that channel. We use two muxes, one on each of the ESP32-S3's two I2C buses, to split the data load (see [4.2](#42-i2c-bus-layout-and-bandwidth)).
+**I2C multiplexers (TCA9548A).** All six IMUs are the same model, and the LSM6DSOX only offers two I2C addresses. The mux works like a switch: the ESP32 tells it which channel to connect, then talks to the sensor on that channel. Every sensor can keep the same address, because only one channel is open at a time. One mux has enough channels for all six IMUs. We use two, one on each of the ESP32-S3's two I2C buses, only to split the data load (see [4.2](#42-i2c-bus-layout-and-bandwidth)).
 
 **DRV2605L haptic driver + vibration motor.** Gives a short buzz each time a keystroke registers. This matters a lot for a keyboard with no keys: users type more consistently with feedback, and they notice missed taps immediately. The driver has over 100 built-in effects, so a crisp "click" is one register write.
 
@@ -163,6 +165,16 @@ Sensors must sit firmly. Any wobble between sensor and finger shows up as noise 
 
 ### 4.2 I2C bus layout and bandwidth
 
+**Which bus when:** every breakout-board prototype uses **I2C with muxes**. The custom PCB (Phase 5) uses **SPI**.
+
+| Stage | Board | Sensor bus | What changes from the stage before |
+|---|---|---|---|
+| Phase 0 bench | ESP32-S3-WROOM-1 dev board | I2C, 1 mux, 3 IMUs | n/a |
+| Glove prototypes | WROOM-1 or XIAO | I2C, 2 muxes, 6 IMUs | Second bus and mux; pin numbers if the board changes |
+| Custom PCB | WROOM-1 module on our PCB | SPI, no muxes | New hardware, plus the bus code (see [5.4](#54-firmware-libraries)) |
+
+The full glove layout is:
+
 The ESP32-S3 has **two I2C controllers**, and Espressif's docs cap each bus at **400 kHz** (Fast mode).
 
 ```
@@ -177,7 +189,13 @@ I2C bus 1 (400 kHz) -> Mux B -> ch0: middle IMU, ch1: ring IMU, ch2: pinky IMU, 
 | 416 Hz | 3 × 14 × 416 ≈ 17.5 KB/s | ~39% plus overhead | Safe. **Default for the prototype** |
 | 833 Hz | ≈ 35 KB/s | ~79% plus overhead | Too tight once mux switching and addressing are counted |
 
-So the prototype samples at **416 Hz**. If tap detection needs a higher rate, the custom PCB (Phase 5) switches the sensors to **SPI**, which runs at several MHz. Measure the real throughput in Phase 0 before relying on these numbers.
+So the prototype samples at **416 Hz**. Measure the real throughput in Phase 0 before relying on these numbers.
+
+**Why not SPI from the start?** SPI is about 25 times faster (the LSM6DSOX allows up to 10 MHz) and needs no muxes, because each sensor gets its own chip select (CS) wire. But I2C is fast enough at 416 Hz, we already have the muxes, and SPI has costs on a breakout-board glove:
+- It needs 6 soldered wires per sensor instead of a 4-wire plug-in cable.
+- Six IMUs (9 pins) plus haptics (2 pins) would use all 11 XIAO pins. I2C uses 4, which leaves room for a battery-level pin and five fingertip sensors (Q6).
+
+If Phase 2 shows that 416 Hz is too slow, try SPI on the breakout boards then instead of waiting for the PCB.
 
 ### 4.3 Data link to the laptop
 
@@ -213,6 +231,10 @@ Fingers flex thousands of times an hour. Rules:
 ## 5. Firmware
 
 Written in C with **ESP-IDF** (Espressif's official framework, built on FreeRTOS). Arduino is fine for Phase 0 bench tests, but ESP-IDF gives better control over USB, BLE, timing and memory.
+
+Two rules keep the later board and bus changes small:
+- **All pin numbers live in one header file**, with one set per board.
+- **Only the bus code knows about I2C and the muxes.** Everything above it asks for "samples from IMU n".
 
 ### 5.1 Firmware tasks
 
@@ -252,7 +274,7 @@ Gestures will be tuned once real data shows which ones never happen by accident.
 | USB keyboard + serial on one cable | `esp_tinyusb` (TinyUSB composite device) |
 | Bluetooth keyboard | NimBLE (BLE HID over GATT) |
 | Neural network on the chip | TensorFlow Lite Micro (`esp-tflite-micro`) or Espressif ESP-DL |
-| IMU driver | ST's LSM6DSOX C driver (platform-independent) |
+| IMU driver | ST's LSM6DSOX C driver (platform-independent). We supply its register read and write functions, so moving to SPI means replacing those and dropping the mux code |
 
 ---
 
@@ -447,13 +469,37 @@ flowchart TD
 
 **Goal:** prove each part works on a desk, and set up the tools.
 
+**Hardware:** the parts we already have: one ESP32-S3-WROOM-1 dev board, one mux and three LSM6DSOX IMUs. This is the same IMU load each bus carries in the full glove, so the result tells us whether the Phase 1 design will work.
+
+```
+WROOM-1 -> I2C bus 0 (400 kHz) -> Mux A (0x70) -> ch0: IMU 0, ch1: IMU 1, ch2: IMU 2
+```
+
+| From | To | Notes |
+|---|---|---|
+| WROOM-1 3V3 | Mux 3.3V | Not 5 V |
+| WROOM-1 GND | Mux GND | |
+| WROOM-1 GPIO8 | Mux SDA | Our choice of pin; other free GPIOs work too |
+| WROOM-1 GPIO9 | Mux SCL | Same |
+| Mux ch0, ch1, ch2 | IMU 0, 1, 2 | One STEMMA QT cable each. Leave every IMU at its default address (0x6A) |
+
 | Person | Tasks |
 |---|---|
-| A | Order parts (Phase 1 list in section 14). Wire one XIAO + mux + 2 IMUs on a breadboard |
-| B | Install ESP-IDF on Windows. Read one IMU at 416 Hz via FIFO. **Measure real I2C throughput with 3 IMUs on one bus** |
-| C | Set up the repo, Python environment, and a live plot of streamed IMU data |
+| A | Wire the bench setup above. Order the remaining Phase 1 parts (section 14) |
+| B | Install ESP-IDF on Windows and work through the bring-up steps below. **Measure real I2C throughput with 3 IMUs on one bus** |
+| C | Set up the Python environment and a live plot of streamed IMU data |
 
-**Gate:** 3 IMUs streaming to the laptop at 416 Hz with no dropped samples for 10 minutes; plot visible on the laptop.
+**Bring-up steps**, in order, so a fault is easy to find:
+1. Flash a test program and see its output on the laptop.
+2. Find the mux at address 0x70.
+3. Open each mux channel in turn and read that IMU's `WHO_AM_I` register (0x0F). It should return 0x6C.
+4. Stream one IMU at 416 Hz through its FIFO.
+5. Stream all three, and record how long each read of all three takes.
+6. Run the 10-minute gate test.
+
+**Watch the serial speed.** Three IMUs produce about 15 KB/s before packet headers, and a UART at the default 115200 baud carries only about 11.5 KB/s. Use the board's native USB port, or set the UART to 921600 baud. Send binary packets, not text.
+
+**Gate:** 3 IMUs streaming to the laptop at 416 Hz for 10 minutes with no FIFO overrun flags and no gaps in the packet counters; plot visible on the laptop. Don't judge dropped samples by the total count alone, because each IMU's own clock runs slightly fast or slow.
 
 ### Phase 1: One-hand data glove
 
@@ -461,7 +507,7 @@ flowchart TD
 
 | Person | Tasks |
 |---|---|
-| A | Build the right glove: 6 IMUs, 2 muxes, XIAO on the wrist, USB powered (no battery yet) |
+| A | Build the right glove: 6 IMUs, 2 muxes, USB powered (no battery yet). Use a XIAO on the wrist, or the WROOM-1 board strapped to the forearm |
 | B | Firmware for all 6 IMUs on both buses, timestamped packets over USB serial |
 | C | Recording app: shows a target phrase, records IMU data and keyboard keystrokes with timestamps, saves to files |
 
@@ -511,7 +557,7 @@ flowchart TD
 
 | Person | Tasks |
 |---|---|
-| A | Batteries, wrist housing, haptic motor mounting; measure battery life |
+| A | XIAO on both gloves (if not already), batteries, wrist housing, haptic motor mounting; measure battery life |
 | B | Glove-to-glove link (BLE vs ESP-NOW test), BLE data link, haptics, gestures |
 | C | Calibration flow, two-hand models, decoder improvements, collect data from 3+ people |
 
@@ -527,7 +573,7 @@ flowchart TD
 - Glove appears as a standard USB and BLE keyboard.
 - Laptop app becomes an optional tray app that improves corrections (sends words back to the glove).
 - Test on a Mac and on a phone in plain keyboard mode.
-- Custom PCB or flex boards for the sensors (optional).
+- Custom PCB or flex boards for the sensors (optional), using SPI. Before ordering, test SPI on the WROOM-1 board with wires as long as the real finger wires (about 300 mm), starting at 1–4 MHz. Keep 416 Hz unless we plan to convert the training data or retrain. Keep one I2C bus for the DRV2605L, which has no SPI.
 
 | Person | Tasks |
 |---|---|
@@ -699,7 +745,7 @@ keyboardless-keyboard/
 
 | # | Question | Decide by |
 |---|---|---|
-| Q1 | Is 416 Hz enough for tap detection, or do we need SPI and a higher rate? | End of Phase 2 |
+| Q1 | Is 416 Hz enough for tap detection, or do we need a higher rate and SPI before the PCB? | End of Phase 2 |
 | Q2 | Middle segment vs base segment for the finger IMUs? | Phase 1 (test both) |
 | Q3 | BLE or ESP-NOW for the glove-to-glove link? | Phase 4 |
 | Q4 | Which gestures for raw mode, pause, and modifier keys? | Phase 4 |
@@ -720,6 +766,8 @@ keyboardless-keyboard/
 | 2026-12-18 | Windows as the primary development and host platform | `SendInput` needs no user setup; macOS only as an optional test |
 | 2026-12-18 | Laptop app is optional; corrections go back through the glove | Plug-and-play keyboard on any device; one ordered output stream |
 | 2026-12-18 | Surface typing first; mid-air typing is a stretch goal | Surface taps give a clear signal and feedback; air typing is harder |
+| 2026-12-22 | I2C with muxes for every breakout-board prototype; SPI on the custom PCB | I2C is fast enough at 416 Hz, we have the muxes, and it needs fewer wires and pins. The bus then changes only once, when the hardware changes anyway |
+| 2026-12-22 | Phase 0 runs on the ESP32-S3-WROOM-1 dev board with 1 mux and 3 IMUs | We already have these parts; same chip as the XIAO, but too big for the wrist |
 
 ---
 
@@ -741,8 +789,13 @@ keyboardless-keyboard/
 | Gyroscope | Measures how fast something rotates |
 | FIFO | A buffer in the IMU that stores readings until the processor collects them |
 | I2C | A 4-wire bus (power, ground, data, clock) that connects several chips |
-| SPI | A faster bus that needs more wires |
+| I2C address | The number a chip answers to on an I2C bus. Two chips on the same bus can't share one unless a mux separates them |
+| SPI | A faster bus that needs more wires. Each chip is picked by its own CS wire instead of an address |
+| CS | Chip select: the SPI wire that tells one chip it's its turn to talk |
 | Mux | Multiplexer: a switch that connects the processor to one of several devices |
+| ESP32-S3 | The processor chip we use |
+| WROOM-1 | Espressif's ESP32-S3 module (chip, flash and antenna). Our bench dev board is built around it |
+| XIAO | Seeed's thumb-sized ESP32-S3 board, used on the wrist |
 | HID | Human Interface Device: the standard USB/Bluetooth protocol for keyboards and mice |
 | BLE | Bluetooth Low Energy |
 | ESP-NOW | Espressif's direct radio link between two ESP32 chips |
