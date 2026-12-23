@@ -714,9 +714,11 @@ The glove sees every keystroke, including passwords. Rules for the team:
 keyboardless-keyboard/
   docs/              # this spec, wiring diagrams, meeting notes, decision log
   hardware/          # wiring diagrams, KiCad files (Phase 5), enclosure CAD
-  firmware/          # ESP-IDF project
-    components/      # imu, mux, haptics, hid, link, models
-    main/
+  firmware/          # ESP-IDF projects
+    components/      # board (pin numbers), imu, mux, stream (data to the laptop), haptics, hid, link, models
+    main/            # the glove firmware
+    test_apps/       # small standalone test programs, such as phase0_bench
+    host_tests/      # tests for the plain C code, run on a laptop
   ml/                # Python: data loading, training, evaluation, notebooks
   host/              # Windows recording app and tray app
   data/              # recordings (gitignored; stored in a shared drive)

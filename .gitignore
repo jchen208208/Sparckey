@@ -1,0 +1,12 @@
+# ESP-IDF build output (each project's settings live in sdkconfig.defaults)
+build/
+sdkconfig
+sdkconfig.old
+managed_components/
+
+# Python
+__pycache__/
+.venv/
+
+# Editors
+.vscode/

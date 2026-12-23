@@ -1,0 +1,16 @@
+menu "Board"
+
+    choice BOARD
+        prompt "Which board is the firmware running on?"
+        default BOARD_WROOM1_DEV
+        help
+            Picks the set of pin numbers in components/board/include/board.h.
+
+        config BOARD_WROOM1_DEV
+            bool "ESP32-S3-WROOM-1 dev board (bench)"
+
+        config BOARD_XIAO_ESP32S3
+            bool "Seeed Studio XIAO ESP32-S3 (glove)"
+    endchoice
+
+endmenu
